@@ -1,0 +1,59 @@
+name: Deploy to AWS EC2 with DockerHub
+
+on:
+  push:
+    branches:
+      - main
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v3
+
+      - name: Cache Docker Layers
+        uses: actions/cache@v3
+        with:
+          path: /tmp/.buildx-cache
+          key: ${{ runner.os }}-buildx-${{ github.sha }}
+          restore-keys: |
+            ${{ runner.os }}-buildx-
+
+      - name: Set up SSH
+        uses: webfactory/ssh-agent@v0.5.3
+        with:
+          ssh-private-key: ${{ secrets.EC2_SSH_PRIVATE_KEY }}
+
+      - name: Deploy to EC2
+        run: |
+          ssh -o StrictHostKeyChecking=no ubuntu@${{ secrets.EC2_HOST }} << 'EOF'
+            echo "🔹 Connecting to EC2 Instance"
+
+            echo "${{ secrets.DOCKER_HUB_TOKEN }}" | docker login -u "${{ secrets.DOCKER_HUB_USERNAME }}" --password-stdin
+
+            echo "🚀 Pulling latest API image..."
+            docker pull ${{ secrets.DOCKER_HUB_USERNAME }}/ecommerce-api:latest
+
+            docker stop ecommerce-api || true
+            docker rm ecommerce-api || true
+
+            echo "✅ Running new API container..."
+            docker run -d --name ecommerce-api -p 5000:5000 \
+              -e API_SECRET_KEY=${{ secrets.API_SECRET_KEY }} \
+              ${{ secrets.DOCKER_HUB_USERNAME }}/ecommerce-api:latest
+
+            echo "🚀 Pulling latest WebApp image..."
+            docker pull ${{ secrets.DOCKER_HUB_USERNAME }}/ecommerce-web:latest
+
+            docker stop ecommerce-web || true
+            docker rm ecommerce-web || true
+
+            echo "✅ Running new WebApp container..."
+            docker run -d --name ecommerce-web -p 3000:3000 \
+              -e API_BASE_URL=http://localhost:5000 \
+              ${{ secrets.DOCKER_HUB_USERNAME }}/ecommerce-web:latest
+
+            echo "🚀 Deployment Completed Successfully!"
+          EOF
